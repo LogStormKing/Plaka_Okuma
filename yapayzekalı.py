@@ -16,8 +16,8 @@ os.environ["CUDA_VISIBLE_DEVICES"] = "0"
 # ==========================================
 # 1. AYARLAR VE KONTROL PANELİ
 # ==========================================
-MODEL_YOLU = "teknofest_model.pt"
-VIDEO_YOLU = "örnek.mp4" # Kendi video adını yaz
+MODEL_YOLU = "teknofest_model.pt" 
+VIDEO_YOLU = "test_videosu.mp4"   # Test etmek istediğin videonun adını buraya yaz
 
 model = YOLO(MODEL_YOLU)
 
@@ -68,9 +68,7 @@ def plaka_akilli_duzelt(ham_metin):
     if metin.startswith("TR"): metin = metin[2:]
     if len(metin) < 5: return None
     
-    # --- YENİ EKLENDİ: SAF RAKAM KORUMASI ---
-    # Eğer OCR'ın okuduğu metin sadece rakamlardan oluşuyorsa (Örn: 350050),
-    # bu kesinlikle hatalı bir bulanıklık okumasıdır. Harfe çevirmeye çalışmadan direkt iptal et.
+    #RAKAM KORUMASI (Bulanıklık halüsinasyonlarını engeller)
     sadece_rakam_mi = re.sub(r'[^0-9]', '', metin)
     if len(sadece_rakam_mi) == len(metin):
         return None
@@ -80,16 +78,19 @@ def plaka_akilli_duzelt(ham_metin):
     
     Karakterler = list(metin)
     
+    # İlk 2 karakteri KESİN rakama çevir (İl kodu)
     for i in range(min(2, len(Karakterler))):
         if Karakterler[i] in rakama_cevir: Karakterler[i] = rakama_cevir[Karakterler[i]]
         
     duzeltilmis_metin = "".join(Karakterler)
     
-    kural = r"^(\d{2})([A-Z]{1,3})(\d{2,4})$"
+    # Genel OCR toparlama şablonumuz
+    kural = r"^(\d{2})([A-Z]{1,3})(\d{2,5})$"
     eslesme = re.search(kural, duzeltilmis_metin)
     
     if not eslesme:
-        kural_esnek = r"(\d{2})([A-Z0-9]{1,3})(\d{2,4})"
+        # OCR harf ve rakamı bitişik okuduysa esnek arama yap
+        kural_esnek = r"(\d{2})([A-Z0-9]{1,3})(\d{2,5})"
         eslesme = re.search(kural_esnek, duzeltilmis_metin)
         
     if eslesme:
@@ -97,6 +98,7 @@ def plaka_akilli_duzelt(ham_metin):
         harf_grubu = list(eslesme.group(2))
         son_rakamlar = list(eslesme.group(3))
         
+        # Ortayı harfe, sonu rakama zorla
         for i in range(len(harf_grubu)):
             if harf_grubu[i] in harfe_cevir: harf_grubu[i] = harfe_cevir[harf_grubu[i]]
         harf_grubu = "".join(harf_grubu)
@@ -105,15 +107,13 @@ def plaka_akilli_duzelt(ham_metin):
             if son_rakamlar[i] in rakama_cevir: son_rakamlar[i] = rakama_cevir[son_rakamlar[i]]
         son_rakamlar = "".join(son_rakamlar)
             
-        if len(harf_grubu) == 3 and len(son_rakamlar) > 3:
-            son_rakamlar = son_rakamlar[:3] 
-        elif len(harf_grubu) == 2 and len(son_rakamlar) > 4:
-            son_rakamlar = son_rakamlar[:4] 
-            
         tam_plaka = f"{il_kodu}{harf_grubu}{son_rakamlar}"
         
-        if 1 <= int(il_kodu) <= 81 and (5 <= len(tam_plaka) <= 9):
+        # FTR belgesindeki regex kuralının boşluksuz, normalize edilmiş hali
+        teknofest_kurali = r"^(0[1-9]|[1-7][0-9]|8[01])([A-Z]\d{4,5}|[A-Z]{2}\d{3,4}|[A-Z]{3}\d{2,3})$"
+        if re.match(teknofest_kurali, tam_plaka):
             return tam_plaka
+            
     return None
 
 # ==========================================
@@ -134,6 +134,7 @@ while video_akisi.devami_var_mi():
     frame = video_akisi.oku()
     ekran_boyu = frame.shape[0]
 
+    # Model boyutunu 640'a indirdik ve siyah araçları da görsün diye güveni %5'e (0.05) çektik
     sonuclar = model.track(frame, conf=0.05, imgsz=640, persist=True, tracker="bytetrack.yaml", verbose=False)
     
     if sonuclar[0].boxes.id is not None:
@@ -159,8 +160,10 @@ while video_akisi.devami_var_mi():
             arac_son_merkezler[tid] = (((x1+x2)//2), ((y1+y2)//2))
             cy = (y1 + y2) // 2
 
+            # Oylama sayısını 5'te tutuyoruz
             if sum(arac_oy_havuzlari[tid].values()) < 5 and (ekran_boyu * 0.10 < cy < ekran_boyu * 0.90):
                 
+                # Etraftaki fazlalıkları (mavi TR, tampon vs.) atıp %5 nefes payı ile daraltıyoruz
                 pad_w = int(w * 0.05) 
                 pad_h = int(h * 0.05)
                 
@@ -172,6 +175,7 @@ while video_akisi.devami_var_mi():
                 plaka_alani = frame[y1_final:y2_final, x1_final:x2_final]
                 
                 if plaka_alani.size > 0:
+                    # Görüntüyü büyütüp okunabilirliği artırıyoruz (Saf Görüntü)
                     big = cv2.resize(plaka_alani, (0,0), fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
                     gri = cv2.cvtColor(big, cv2.COLOR_BGR2GRAY)
                     ferah_plaka = cv2.copyMakeBorder(gri, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=[255, 255, 255])
@@ -182,14 +186,14 @@ while video_akisi.devami_var_mi():
                         dogrulanmis_plaka = None
                         tum_satir_metni = ""
                         
+                        # X Koordinatına Göre Soldan Sağa Sıralama
                         sirali_sonuclar = sorted(ocr_res[0], key=lambda x: x[0][0][0])
                         
                         for satir in sirali_sonuclar:
                             metin = satir[1][0]
                             guven_skoru = satir[1][1]
                             
-                            # --- YENİ EKLENDİ: GÜVEN BARAJI ---
-                            # Sadece %40'ın üzerinde emin olunan parçaları al.
+                            # GÜVEN BARAJI: %40 (Saçma halüsinasyonları engeller)
                             if guven_skoru > 0.40:
                                 tum_satir_metni += metin
                                 
@@ -201,16 +205,18 @@ while video_akisi.devami_var_mi():
                             arac_oy_havuzlari[tid][dogrulanmis_plaka] += 1
                             son_okunan_plakalar[tid] = arac_oy_havuzlari[tid].most_common(1)[0][0]
                             
+                            # Profesyonel Canlı Log
                             onay_sayisi = sum(arac_oy_havuzlari[tid].values())
                             print(f"[CANLI OKUMA]   | {tid:<10} | {son_okunan_plakalar[tid]:<20} | {onay_sayisi}/5")
 
+            # Ekranda plaka çizimi
             if tid in son_okunan_plakalar and sum(arac_oy_havuzlari[tid].values()) >= 1:
                 cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 3)
                 cv2.putText(frame, son_okunan_plakalar[tid], (x1, y1 - 10), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 0), 3)
             else:
                 cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 165, 255), 2) 
 
-    cv2.imshow("Plaka Tanima Sistemi", cv2.resize(frame, (1280, 720)))
+    cv2.imshow("Teknofest Plaka Tanima", cv2.resize(frame, (1280, 720)))
     if cv2.waitKey(1) & 0xFF == ord('q'): break
 
 video_akisi.durdur()
